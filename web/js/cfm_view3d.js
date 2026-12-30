@@ -2,8 +2,15 @@
    cfm_view3d.js
 ***/
 
-// current camera info from the plot3d
-var PLOT3D_CAMERA=null;
+// Pending request for a shareable link from the 3D viewer.
+var pendingShare3D = null;
+
+function cancelShare3Dview() {
+  if (pendingShare3D !== null) {
+    clearTimeout(pendingShare3D.timeout);
+    pendingShare3D = null;
+  }
+}
 
 var VIEW3D_tb = {
   "3dview": [
@@ -148,7 +155,7 @@ model=CFM7_preferred_db&viewTrace=CFM7.0_traces.utm&viewBlind=CFM7.0_blind.utm&v
 function show3dView(urls,nstr,path,nlstr,eqstr) {
 // set it once
   viewUID = Math.floor( $.now()/1000 ); // in seconds
-  PLOT3D_CAMERA=null;
+  cancelShare3Dview();
 
   reset_search_selection();
 
@@ -243,6 +250,8 @@ window.console.log("SERVER >>> post done to iframe");
 }
 
 window.addEventListener("DOMContentLoaded", function () {
+  // Includes the close button, Escape, backdrop and Help.
+  $('#modal3D').on('hide.bs.modal', cancelShare3Dview);
 
   window.addEventListener('message', function(event) {
 
@@ -288,8 +297,10 @@ window.console.log(" to-SERVER <<< done with base trace loading");
         window.console.log(" to-SERVER <<< what the heck ..",event.data.value);
       } else if (typeof event.data == 'object' && event.data.call=='from3DViewer camera') {
 window.console.log(" to-SERVER <<< camera start");
-          PLOT3D_CAMERA=event.data.value;
-          window.console.log("GOT camera_str >> "+ PLOT3D_CAMERA);
+          if (pendingShare3D !== null &&
+              event.source === document.getElementById("view3DIfram").contentWindow) {
+            completeShare3Dview(event.data.value);
+          }
       } else if (typeof event.data == 'object' && event.data.call=='from3DViewer camera done') {
 window.console.log(" to-SERVER <<< camera done");
           let tmp=event.data.value;
@@ -317,6 +328,7 @@ function close3Dview() {
 
 // should be able to track the initial state and then return to it
 function refresh3Dview() {
+  cancelShare3Dview();
   resetLegend3Dview();
   resetRepr3Dview();
   resetQuake3Dview();
@@ -655,6 +667,7 @@ function toClipBoard() {
 
 
 function share3Dview() {
+  if (pendingShare3D !== null) return;
   let loc = window.location;
   let path=loc.origin + location.pathname;
   let sparam=get_SHARE_PARAMS();
@@ -673,23 +686,34 @@ function share3Dview() {
   }
   let cmd=path+sparam;
 
-  document.getElementById("view3DIfram").contentDocument.getElementById("Camerabtn").click();
-  var waitInterval = setInterval(function () {
-    if(PLOT3D_CAMERA != null ){
-      clearInterval(waitInterval);
-      let html=document.getElementById('shareLink-container');
-      let state=getCurrent3dState();
-      cmd=cmd+"&state="+state+"&camera="+PLOT3D_CAMERA;
-      let phtml="<p>"+cmd+"</p>";
-      html.innerHTML=phtml;
-      waitInterval=0;
-      PLOT3D_CAMERA=null;
+  let frameDocument = document.getElementById("view3DIfram").contentDocument;
+  let button = frameDocument && frameDocument.getElementById("Camerabtn");
+  if (!button) {
+    _notify('3D view is not ready. Please try again.');
+    return;
+  }
+
+  // The iframe already sends a camera message. Wait for that response
+  // instead of polling a global variable at 100 ms intervals.
+  pendingShare3D = {
+    url: cmd,
+    timeout: setTimeout(function () {
+      cancelShare3Dview();
+      _notify('Could not retrieve the 3D view. Please try again.');
+    }, 5000)
+  };
+  button.click();
+}
+
+function completeShare3Dview(camera) {
+  let cmd = pendingShare3D.url;
+  cancelShare3Dview();
+  let html = document.getElementById('shareLink-container');
+  let state = getCurrent3dState();
+  cmd = cmd + "&state=" + state + "&camera=" + camera;
+  html.innerHTML = "<p>" + cmd + "</p>";
   alert(cmd);
-      toClipBoard();
-      } else {
-         window.console.log("Looping in share3Dview, interval..",waitInterval);
-    }
-  }, 100);
+  toClipBoard();
 }
 
 
